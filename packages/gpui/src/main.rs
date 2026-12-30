@@ -37,6 +37,17 @@ enum Panel {
     Formats,
 }
 #[derive(Default)]
+enum UpdateState {
+    #[default]
+    Idle,
+    Checking,
+    Available(String),
+    Current,
+    Installing,
+    Installed,
+    Error(&'static str),
+}
+#[derive(Default)]
 struct Work {
     panel: Panel,
     editor: bool,
@@ -63,12 +74,13 @@ struct Work {
     original: bool,
     files: Vec<PathBuf>,
     output: Option<PathBuf>,
-    results: Vec<String>,
+    results: Vec<Result<String, String>>,
     busy: bool,
     notice: String,
-    details: Vec<String>,
+    details: Option<info::ImageInfo>,
+    address: Option<String>,
     gps: Option<(f64, f64)>,
-    update: Option<String>,
+    update: UpdateState,
     info_task: Option<Task<()>>,
     render_task: Option<Task<()>>,
     menu: Point<Pixels>,
@@ -258,7 +270,7 @@ impl Viewer {
         let size = image.size(0);
         let viewport = window.viewport_size();
 
-        ((f32::from(viewport.width) - self.sidebar()).max(1.) / size.width.0 as f32)
+        ((f32::from(viewport.width) - self.sidebar(window)).max(1.) / size.width.0 as f32)
             .min((f32::from(viewport.height) - BAR).max(1.) / size.height.0 as f32)
             .min(1. / window.scale_factor())
     }

@@ -105,41 +105,26 @@ impl Viewer {
         cx.notify();
     }
     pub fn details(&mut self, cx: &mut Context<Self>) {
-        self.work.details.clear();
+        self.work.details = None;
+        self.work.address = None;
+        self.work.info_task = None;
         self.work.gps = None;
         let Some(path) = self.paths.get(self.index).cloned() else {
             return;
         };
         let settings = self.work.settings.clone();
         self.work.info_task = Some(cx.spawn(async move |this, cx| {
-            let (mut lines, gps) = cx
+            let (details, gps) = cx
                 .background_spawn(async move {
                     let gps = info::gps(&path);
-                    let mut lines = vec![];
-                    if let Ok(data) = info::read_image_info(path.to_string_lossy().into()) {
-                        lines.push(data.file_name);
-                        lines.push(format!(
-                            "{}   {} × {}   {:.1} KB",
-                            data.format,
-                            data.width,
-                            data.height,
-                            data.size as f64 / 1024.
-                        ));
-                        if let Some((lat, lon)) = gps {
-                            lines.push(format!("GPS  {lat:.6}, {lon:.6}"));
-                        }
-                        lines.extend(
-                            data.exif
-                                .into_iter()
-                                .map(|e| format!("{}   {}", labels::label(&e.tag), e.value)),
-                        );
-                        lines.push(data.path);
-                    }
-                    (lines, gps)
+                    (
+                        info::read_image_info(path.to_string_lossy().into()).ok(),
+                        gps,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |v, cx| {
-                v.work.details = lines.clone();
+                v.work.details = details;
                 v.work.gps = gps;
                 cx.notify()
             });
@@ -162,9 +147,9 @@ impl Viewer {
                     Ok(None) => return,
                     Err(e) => e,
                 };
-                lines.insert(0, text);
+
                 let _ = this.update(cx, |v, cx| {
-                    v.work.details = lines;
+                    v.work.address = Some(text);
                     cx.notify()
                 });
             }
@@ -235,12 +220,12 @@ impl Viewer {
                         let path =
                             PathBuf::from(pipeline::unique_dest(dest.to_string_lossy().into()));
                         match pipeline::export(&src, &path, &[], quality, false) {
-                            Ok(bytes) => format!(
-                                "完成   {:.1} KB   {}",
+                            Ok(bytes) => Ok(format!(
+                                "{:.1} KB   ·   {}",
                                 bytes as f64 / 1024.,
                                 path.display()
-                            ),
-                            Err(e) => format!("失败   {e}"),
+                            )),
+                            Err(e) => Err(e),
                         }
                     })
                     .await;
@@ -265,34 +250,39 @@ impl Viewer {
         .detach();
     }
     fn check_update(&mut self, install: bool, cx: &mut Context<Self>) {
-        let version = if install {
-            self.work.update.take()
-        } else {
-            None
-        };
-        self.work.busy = true;
-        self.work.notice = if install {
-            "下载并验证签名…"
-        } else {
-            "正在检查更新…"
+        if matches!(
+            self.work.update,
+            UpdateState::Checking | UpdateState::Installing | UpdateState::Installed
+        ) {
+            return;
         }
-        .into();
+        let task = if install {
+            let UpdateState::Available(version) = &self.work.update else {
+                return;
+            };
+            let version = version.clone();
+            self.work.update = UpdateState::Installing;
+            cx.background_spawn(async move {
+                match system::install_update(&version) {
+                    Ok(()) => UpdateState::Installed,
+                    Err(message) => UpdateState::Error(message),
+                }
+            })
+        } else {
+            self.work.update = UpdateState::Checking;
+            cx.background_spawn(async move {
+                match system::check_update() {
+                    Ok(Some(version)) => UpdateState::Available(version),
+                    Ok(None) => UpdateState::Current,
+                    Err(message) => UpdateState::Error(message),
+                }
+            })
+        };
         cx.spawn(async move |this, cx| {
-            let result = cx
-                .background_spawn(async move { system::update(version).map_err(|e| e.to_string()) })
-                .await;
+            let result = task.await;
             let _ = this.update(cx, |v, cx| {
-                v.work.busy = false;
-                v.work.notice = match result {
-                    Ok(Some(version)) => {
-                        v.work.update = Some(version.clone());
-                        format!("发现新版本 {version}")
-                    }
-                    Ok(None) if install => "更新已安装，请重新启动".into(),
-                    Ok(None) => "已是最新版本".into(),
-                    Err(e) => e,
-                };
-                cx.notify();
+                v.work.update = result;
+                cx.notify()
             });
         })
         .detach();
@@ -445,7 +435,7 @@ impl Viewer {
             "rect" => self.work.tool = "rect",
             "ellipse" => self.work.tool = "ellipse",
             "pan" => self.work.tool = "",
-            "color" => self.work.color = (self.work.color + 1) % COLORS.len(),
+
             "thicker" => self.work.width += 1,
             "thinner" => self.work.width = self.work.width.saturating_sub(1).max(1),
             "resize" => {
@@ -469,7 +459,7 @@ impl Viewer {
                     "left_edge" => 2,
                     _ => 3,
                 };
-                self.work.size[self.work.field].clear()
+                self.work.replace_field = true
             }
             "lock" => self.work.locked = !self.work.locked,
             "apply" if self.work.panel == Panel::Crop => {
@@ -561,9 +551,10 @@ impl Viewer {
                 }
                 self.work.results.clear()
             }
-            "run" => self.convert(cx),
-            "settings" => self.work.panel = Panel::Settings,
+            "run" if !self.work.files.is_empty() => self.convert(cx),
+            "settings" | "back" => self.work.panel = Panel::Settings,
             "about" => self.work.panel = Panel::About,
+            "releases" => cx.open_url(system::RELEASES),
             "project" => cx.open_url("https://github.com/while-coder/sviewer"),
             "check" | "install" => self.check_update(id == "install", cx),
             "map" | "amap" | "baidu" => {
@@ -585,7 +576,7 @@ impl Viewer {
                 Ok(()) => cx.open_url("ms-settings:defaultapps"),
                 Err(e) => self.work.notice = e,
             },
-            "close" => {
+            "close" | "cancel_edit" => {
                 if self.work.panel == Panel::Info {
                     self.work.settings.info = false;
                     persist = true
@@ -593,7 +584,9 @@ impl Viewer {
                 self.dismiss()
             }
             "escape" => {
-                if self.work.batch
+                if matches!(self.work.panel, Panel::Menu | Panel::Delete) {
+                    self.dismiss()
+                } else if self.work.batch
                     || (self.work.editor
                         && self.work.panel == Panel::Edit
                         && self.work.tool.is_empty())

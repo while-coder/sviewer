@@ -1,6 +1,10 @@
+mod batch;
 mod controls;
+mod overlays;
+mod panels;
 use super::*;
 use crate::actions::COLORS;
+use controls::{BLUE, Glyph, HAIR, tool};
 
 pub(super) const TOP: f32 = 56.;
 const SIDE: f32 = 304.;
@@ -18,29 +22,16 @@ fn button(id: &'static str, text: impl Into<SharedString>, cx: &Context<Viewer>)
         .px_2()
         .py_1()
         .rounded_md()
-        .hover(|s| s.bg(rgba(0x639afa35)))
-        .active(|s| s.bg(rgba(0x639afa66)))
+        .hover(|s| s.opacity(0.8))
+        .active(|s| s.opacity(0.6))
         .on_click(cx.listener(move |v, _, w, cx| v.action(id, w, cx)))
         .child(text.into())
 }
-fn primary(id: &'static str, text: &'static str, cx: &Context<Viewer>) -> Stateful<Div> {
-    button(id, text, cx)
-        .bg(rgb(0x245bcd))
-        .text_color(rgb(0xffffff))
-}
-fn buttons(items: &[(&'static str, &'static str)], cx: &Context<Viewer>) -> Div {
-    row()
-        .flex_wrap()
-        .children(items.iter().map(|&(id, t)| button(id, t, cx)))
-}
-fn toggle(label: &str, on: bool) -> String {
-    format!("{label}    {}", if on { "开" } else { "关" })
-}
 impl Viewer {
-    pub fn sidebar(&self) -> f32 {
+    pub fn sidebar(&self, window: &Window) -> f32 {
         match self.work.panel {
-            Panel::None | Panel::Menu => 0.,
-            _ => SIDE,
+            Panel::None | Panel::Menu | Panel::Delete => 0.,
+            _ => (f32::from(window.viewport_size().width) * 0.44).clamp(254., SIDE),
         }
     }
     pub fn origin(&self, w: &Window) -> Point<Pixels> {
@@ -52,236 +43,10 @@ impl Viewer {
         let s = img.size(0);
         self.pan
             + point(
-                (v.width - px(self.sidebar() + s.width.0 as f32 * scale)) / 2.,
+                (v.width - px(self.sidebar(w) + s.width.0 as f32 * scale)) / 2.,
                 px(TOP) + (v.height - px(BAR + s.height.0 as f32 * scale)) / 2.,
             )
     }
-    fn panel(&self, cx: &Context<Self>) -> Div {
-        let work = &self.work;
-        let s = &work.settings;
-        let title = match work.panel {
-            Panel::Edit => "编辑工具",
-            Panel::Resize => "调整尺寸 · 像素",
-            Panel::Crop => "裁剪 · 像素",
-            Panel::Save => "另存为",
-            Panel::Info => "图片信息",
-            Panel::Settings => "设置",
-            Panel::About => "关于速阅",
-            Panel::Delete => "移入回收站",
-            Panel::Batch => "输出选项",
-            Panel::Formats => "格式关联",
-            _ => "",
-        };
-        let mut body = column().w_full().px_5().py_4().child(
-            row()
-                .justify_between()
-                .child(
-                    div()
-                        .text_size(px(17.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title),
-                )
-                .when(!matches!(work.panel, Panel::Edit | Panel::Batch), |r| {
-                    r.child(controls::close(cx))
-                }),
-        );
-        match work.panel {
-            Panel::Edit => {
-                body = body
-                    .child(buttons(
-                        &[("rotate", "旋转"), ("flip", "镜像"), ("resize", "调整尺寸")],
-                        cx,
-                    ))
-                    .child(div().mt_3().child("在图片上拖动绘制"))
-                    .child(
-                        row().flex_wrap().children(
-                            [
-                                ("pan", "移动"),
-                                ("crop", "裁剪"),
-                                ("pen", "画笔"),
-                                ("rect", "矩形"),
-                                ("ellipse", "椭圆"),
-                                ("arrow", "箭头"),
-                            ]
-                            .into_iter()
-                            .map(|(id, t)| {
-                                button(id, t, cx).when(
-                                    id == work.tool || id == "pan" && work.tool.is_empty(),
-                                    |b| b.bg(rgba(0x639afa55)),
-                                )
-                            }),
-                        ),
-                    )
-                    .child(
-                        row()
-                            .child(
-                                button("color", "● 颜色", cx).text_color(rgb(COLORS[work.color])),
-                            )
-                            .child(button("thinner", "−", cx))
-                            .child(format!("{} px", work.width))
-                            .child(button("thicker", "+", cx)),
-                    )
-                    .child(buttons(
-                        &[
-                            ("undo", "撤销"),
-                            ("redo", "重做"),
-                            ("clear_marks", "清空标记"),
-                            ("reset", "重置"),
-                        ],
-                        cx,
-                    ));
-            }
-            Panel::Resize | Panel::Crop => {
-                body = body
-                    .child("点击宽或高后输入数字，Tab 切换")
-                    .child(
-                        button("width", format!("宽   {}", work.size[0]), cx)
-                            .when(work.field == 0, |b| b.bg(rgba(0x639afa44))),
-                    )
-                    .child(
-                        button("height", format!("高   {}", work.size[1]), cx)
-                            .when(work.field == 1, |b| b.bg(rgba(0x639afa44))),
-                    )
-                    .when(work.panel == Panel::Resize, |d| {
-                        d.child(button("lock", toggle("锁定比例", work.locked), cx))
-                    })
-                    .when(work.panel == Panel::Crop, |d| {
-                        d.child(button("left_edge", format!("X    {}", work.size[2]), cx))
-                            .child(button("top_edge", format!("Y    {}", work.size[3]), cx))
-                            .child("拖动选框内部移动，拖动边缘调整大小")
-                    })
-                    .child(primary("apply", "应用", cx));
-            }
-            Panel::Batch | Panel::Save => {
-                if !work.batch && work.steps.is_empty() {
-                    body = body.child(
-                        button("original", "保留原文件字节", cx)
-                            .when(work.original, |b| b.bg(rgba(0x639afa44))),
-                    );
-                }
-                body =
-                    body.child(row().flex_wrap().children(
-                        pipeline::OUTPUTS.iter().enumerate().map(|(i, &ext)| {
-                            button(ext, ext.to_uppercase(), cx)
-                                .when((work.batch || !work.original) && work.format == i, |b| {
-                                    b.bg(rgba(0x639afa55))
-                                })
-                        }),
-                    ))
-                    .child(
-                        row()
-                            .child("JPEG 质量")
-                            .child(button("minus", "−", cx))
-                            .child(work.quality.to_string())
-                            .child(button("plus", "+", cx)),
-                    );
-                if work.batch {
-                    body = body
-                        .child(button("dir", "选择输出目录…", cx))
-                        .child(
-                            work.output
-                                .as_ref()
-                                .map(|p| p.display().to_string())
-                                .unwrap_or("原图所在目录".into()),
-                        )
-                        .child("同名文件自动添加数字后缀")
-                        .child(primary("run", "开始转换", cx));
-                } else {
-                    body = body.child(primary("export", "选择保存位置…", cx))
-                }
-            }
-            Panel::Info => {
-                body = body.child(button("reveal", "在文件夹中显示", cx));
-                if work.gps.is_some() {
-                    body = body.child(buttons(
-                        &[("map", "OSM"), ("amap", "高德"), ("baidu", "百度")],
-                        cx,
-                    ))
-                }
-                body = body.children(work.details.iter().map(|line| div().child(line.clone())));
-            }
-            Panel::Settings => return controls::settings(body, s, cx),
-            Panel::Formats => {
-                #[cfg(windows)]
-                {
-                    body = body
-                        .child(primary("register", "注册并打开默认应用设置", cx))
-                        .children(
-                            assoc::status()
-                                .into_iter()
-                                .map(|a| div().child(format!("{}   {}", a.ext, a.app))),
-                        );
-                }
-            }
-            Panel::About => {
-                body = body
-                    .child(format!("SViewer   v{}", env!("CARGO_PKG_VERSION")))
-                    .child("Rust  ·  GPUI")
-                    .child(button("project", "GitHub 项目主页", cx))
-                    .child(button("check", "检查更新", cx))
-                    .when(work.update.is_some(), |d| {
-                        d.child(primary("install", "下载并安装更新", cx))
-                    });
-            }
-            Panel::Delete => {
-                body = body
-                    .child("将当前图片移入系统回收站？")
-                    .child(buttons(&[("trash", "确认删除")], cx))
-            }
-            _ => {}
-        }
-        body
-    }
-    fn list(&self, cx: &Context<Self>) -> Stateful<Div> {
-        let mut list = column().p_4().child("拖入图片或点击「添加图片」");
-        for (i, path) in self.work.files.iter().enumerate() {
-            let mut line = column()
-                .p_2()
-                .rounded_md()
-                .bg(rgba(0x80808018))
-                .child(path.display().to_string());
-            if let Some(msg) = self.work.results.get(i) {
-                line = line.child(msg.clone())
-            }
-            let mut entry = row();
-            if let Some(image) = self.work.thumbnails.get(path) {
-                entry = entry.child(
-                    img(image.clone())
-                        .w(px(88.))
-                        .h(px(64.))
-                        .object_fit(ObjectFit::Contain),
-                )
-            }
-            list = list.child(
-                entry.child(line.flex_1()).child(
-                    div()
-                        .id(("remove", i))
-                        .cursor_pointer()
-                        .p_2()
-                        .child("移除")
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            if !v.work.busy {
-                                let path = v.work.files.remove(i);
-                                if let Some(img) = v.work.thumbnails.remove(&path) {
-                                    cx.drop_image(img, None)
-                                }
-                                if v.work.results.len() > i {
-                                    v.work.results.remove(i);
-                                }
-                                cx.notify();
-                            }
-                        })),
-                ),
-            )
-        }
-        div()
-            .flex_1()
-            .h_full()
-            .id("files")
-            .overflow_y_scroll()
-            .child(list)
-    }
-
     fn surface(&self, window: &Window, cx: &Context<Self>) -> Div {
         let scale = self.scale(window);
         let mut area = div()
@@ -435,12 +200,16 @@ impl Viewer {
             area = area.child(
                 canvas(
                     |_, _, _| (),
-                    move |_, _, w, _| {
+                    move |bounds, _, w, _| {
                         let a = points[0];
                         let b = points[1];
+                        if tool == "crop" {
+                            overlays::crop(w, bounds, a, b);
+                            return;
+                        }
                         let mut path = PathBuilder::stroke(px(width.max(1.)));
                         match tool {
-                            "crop" | "rect" => {
+                            "rect" => {
                                 path.add_polygon(&[a, point(b.x, a.y), b, point(a.x, b.y)], true)
                             }
                             "ellipse" => {
@@ -499,22 +268,32 @@ impl Render for Viewer {
         window.set_window_title(&format!("{title}  {name}"));
         let mut middle = row().gap_0().flex_1().min_h_0().w_full().bg(rgb(base));
         if self.work.batch {
-            middle = middle.child(self.list(cx))
+            middle = middle.child(batch::queue(self, window, cx))
         } else {
             middle = middle.child(self.surface(window, cx))
         }
-        if self.sidebar() > 0. {
+        if self.sidebar(window) > 0. {
             middle = middle.child(
                 div()
-                    .id("panel")
+                    .flex()
+                    .flex_col()
                     .border_l_1()
                     .border_color(rgba(0x8996b327))
                     .h_full()
-                    .w(px(SIDE))
+                    .w(px(self.sidebar(window)))
                     .flex_none()
                     .bg(rgb(panel))
-                    .overflow_y_scroll()
-                    .child(self.panel(cx)),
+                    .child(
+                        div()
+                            .id(("panel", self.work.panel as usize))
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(panels::panel(self, cx)),
+                    )
+                    .when(matches!(self.work.panel, Panel::Save | Panel::Batch), |d| {
+                        d.child(panels::output_actions(&self.work, cx))
+                    }),
             );
         }
         let mut root = div()
@@ -560,38 +339,10 @@ impl Render for Viewer {
                 !self.paths.is_empty() || !self.work.notice.is_empty(),
                 |d| d.child(controls::footer(self, window, cx)),
             );
-        if self.work.panel == Panel::Menu {
-            let viewport = window.viewport_size();
-            let menu = column()
-                .gap_0()
-                .absolute()
-                .occlude()
-                .shadow_lg()
-                .bg(rgb(panel))
-                .rounded_lg()
-                .p_2()
-                .w(px(172.))
-                .left(self.work.menu.x.min(viewport.width - px(180.)).max(px(0.)))
-                .top(self.work.menu.y.min(viewport.height - px(430.)).max(px(0.)))
-                .children(
-                    [
-                        ("open", "打开…"),
-                        ("as", "另存为…"),
-                        ("edit", "编辑…"),
-                        ("batch", "批量转换…"),
-                        ("prev", "上一张"),
-                        ("next", "下一张"),
-                        ("fit", "适应窗口"),
-                        ("actual", "实际大小"),
-                        ("full", "全屏"),
-                        ("reveal", "在文件夹中显示"),
-                        ("settings", "设置"),
-                        ("about", "关于速阅"),
-                    ]
-                    .into_iter()
-                    .map(|(id, t)| button(id, t, cx)),
-                );
-            root = root.child(div().id("popup").absolute().size_full().child(menu));
+        match self.work.panel {
+            Panel::Menu => root = root.child(overlays::menu(self, window, panel, cx)),
+            Panel::Delete => root = root.child(overlays::delete(self, panel, cx)),
+            _ => {}
         }
         root
     }
