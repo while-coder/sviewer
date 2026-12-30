@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SViewer
+Name[zh]=速阅
+Comment=Local image viewer and editor
+Exec=sviewer-gpui %f
+Icon=sviewer
+Terminal=false
+Categories=Graphics;Viewer;Photography;
+MimeType=image/jpeg;image/png;image/gif;image/webp;image/bmp;image/vnd.microsoft.icon;image/svg+xml;image/tiff;image/avif;image/heic;image/heif;image/x-tga;image/x-exr;image/vnd.adobe.photoshop;image/x-portable-anymap;image/vnd-ms.dds;image/vnd.radiance;

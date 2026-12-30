@@ -4,18 +4,18 @@
     {
       "type": "cppvsdbg",
       "request": "launch",
-      "name": "Tauri Debug (dev) · Windows",
-      "preLaunchTask": "tauri:before:dev",
-      "program": "${workspaceFolder}/packages/app/src-tauri/target/debug/sviewer.exe",
-      "cwd": "${workspaceFolder}/packages/app/src-tauri"
+      "name": "GPUI Debug · Windows",
+      "preLaunchTask": "gpui:build",
+      "program": "${workspaceFolder}/packages/gpui/target/debug/sviewer-gpui.exe",
+      "cwd": "${workspaceFolder}/packages/gpui"
     },
     {
       "type": "lldb",
       "request": "launch",
-      "name": "Tauri Debug (dev) · macOS",
-      "preLaunchTask": "tauri:before:dev",
-      "program": "${workspaceFolder}/packages/app/src-tauri/target/debug/sviewer",
-      "cwd": "${workspaceFolder}/packages/app/src-tauri"
+      "name": "GPUI Debug · macOS / Linux",
+      "preLaunchTask": "gpui:build",
+      "program": "${workspaceFolder}/packages/gpui/target/debug/sviewer-gpui",
+      "cwd": "${workspaceFolder}/packages/gpui"
     }
   ]
 }

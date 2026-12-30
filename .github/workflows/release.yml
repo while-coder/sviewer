@@ -1,66 +1,86 @@
 name: Release
-
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
 permissions:
-  contents: write
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  check:
-    runs-on: ubuntu-latest
-    outputs:
-      tag: ${{ steps.release.outputs.tag }}
-      version: ${{ steps.release.outputs.version }}
-      notes: ${{ steps.release.outputs.notes }}
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-
-      - id: release
-        uses: while-coder/workflows/.github/actions/resolve-release-info@main
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig1-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libxcb-xkb-dev libxcb-xinput-dev libxcb-render0-dev libx11-xcb-dev libvulkan-dev libssl-dev libasound2-dev libzstd-dev
+          curl -fsSL https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage -o "$RUNNER_TEMP/linuxdeploy"
+          chmod +x "$RUNNER_TEMP/linuxdeploy"
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Test and compile
+        working-directory: packages/gpui
+        run: |
+          cargo test --locked
+          cargo build --locked --release
+      - name: Collect binaries
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p dist
+          version=$(awk -F'"' '/^version =/{print $2;exit}' packages/gpui/Cargo.toml)
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          arch=$(rustc -vV | awk '/host:/ {print $2}' | cut -d- -f1)
+          os=$(echo "$RUNNER_OS" | tr '[:upper:]' '[:lower:]')
+          suffix=
+          if [[ "$os" == windows ]]; then suffix=.exe; fi
+          cp "packages/gpui/target/release/sviewer-gpui$suffix" "dist/SViewer-$os-$arch$suffix"
+      - if: runner.os == 'Windows'
+        run: |
+          choco install nsis -y
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" packaging/windows.nsi
+      - if: runner.os == 'macOS'
+        run: bash packaging/macos.sh "$VERSION"
+      - if: runner.os == 'Linux'
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        run: bash packaging/linux.sh "$VERSION"
+      - uses: actions/upload-artifact@v4
         with:
-          tag-prefix: v
-          package-json: package.json
-          changelog: CHANGELOG.md
-
-  prepare-release:
-    needs: check
+          name: desktop-${{ matrix.os }}
+          path: dist/*
+  publish:
+    needs: desktop
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Recreate GitHub Release
-        uses: while-coder/workflows/.github/actions/recreate-github-release@main
+      - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          tag: ${{ needs.check.outputs.tag }}
-          title: SViewer v${{ needs.check.outputs.version }}
-          notes: ${{ needs.check.outputs.notes }}
-
-  release-desktop:
-    needs: [check, prepare-release]
-    uses: while-coder/workflows/.github/workflows/tauri-desktop-release.yml@main
-    with:
-      project-path: packages/app
-      cargo-lock-path: packages/app/src-tauri/Cargo.lock
-      cargo-target-path: packages/app/src-tauri/target
-      tag-name: ${{ needs.check.outputs.tag }}
-      release-name: SViewer v${{ needs.check.outputs.version }}
-      release-body: ${{ needs.check.outputs.notes }}
-    secrets: inherit
-
-  publish-manifest:
-    needs: [check, release-desktop]
-    if: ${{ !cancelled() && needs.release-desktop.result == 'success' }}
-    uses: while-coder/workflows/.github/workflows/tauri-updater-manifest.yml@main
-    with:
-      product-prefix: sviewer
-      source-product-name: SViewer
-      tag-name: ${{ needs.check.outputs.tag }}
-      version: ${{ needs.check.outputs.version }}
-      release-notes: ${{ needs.check.outputs.notes }}
-    secrets: inherit
+          path: dist
+          merge-multiple: true
+      - name: Sign update binaries
+        working-directory: dist
+        env:
+          SIGNING_KEY: ${{ secrets.SVIEWER_MINISIGN_KEY }}
+        run: |
+          if [[ -z "$SIGNING_KEY" ]]; then echo "::warning::No update signatures configured"; exit 0; fi
+          sudo apt-get update && sudo apt-get install -y minisign
+          umask 077
+          printf '%s\n' "$SIGNING_KEY" > "$RUNNER_TEMP/key"
+          for binary in SViewer-windows-* SViewer-linux-* SViewer-macos-*; do
+            minisign -S -s "$RUNNER_TEMP/key" -m "$binary" -t "SViewer ${GITHUB_REF_NAME#v} $binary"
+          done
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

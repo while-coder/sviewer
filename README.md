@@ -1,103 +1,48 @@
-# SViewer
+# SViewer 速阅
 
-轻量级本地图片查看器（Windows / macOS），Tauri 2 + Vue 3 实现。
-不联网上传任何图片；HEIC/HEIF 走系统原生解码（Windows WIC / macOS Image I/O），
-解码失败时前端自动回退 libheif WASM。
-
-## 功能
-
-- 看图：适应窗口 / 1:1 / 滚轮与快捷键缩放拖拽、同目录左右切换（空闲预载邻居）、全屏
-- 快捷编辑：旋转 / 镜像后直接写回原图（仅可编码格式）
-- 编辑窗口：框选裁剪、改尺寸、标记（画笔 / 矩形 / 椭圆 / 箭头），SVG 预览所见即所得
-- 另存为：对话框里直接换格式（JPEG 可调质量）；无编辑且同格式时原样复制字节不变
-- 信息面板：EXIF 中文标签、GPS 坐标 + 逆地理地名（OSM / 高德 / 百度，可配 Key）
-- 批量转换：独立窗口，重名自动 `-2` 后缀，单项失败不中断
-- 格式关联（Windows，只写 HKCU 免管理员）：设置弹窗内一键设为默认打开方式
-- 单实例：默认多开收敛为一个窗口，「允许」多开可在设置里开关
-
-## 支持格式
-
-清单的唯一来源是 [packages/app/src/lib/formats/formats.json](packages/app/src/lib/formats/formats.json)：
-
-- **可查看**（26 种）：jpg / jpeg / jpe / jfif、png、gif、webp、bmp、ico、svg、
-  tiff / tif、avif、heic / heif / hif、tga、pbm / pgm / ppm / pnm、dds、hdr、exr、qoi、psd
-- **可直接写回原图**：jpg、png、webp、bmp、tiff、avif、tga、qoi、exr
-  （heic 无编码器、svg 是矢量、gif 动图会丢帧、psd 无编码器，前端禁用保存按钮）
-- **批量转换可作源**：web 原生格式 + tiff + heic / heif + psd（svg 矢量不参与）
+Rust + GPUI 桌面图片查看器。主窗口、编辑窗口和批量转换窗口共用原生解码、编辑和导出代码。项目入口在 [packages/gpui](packages/gpui)。
 
 ## 开发
 
-要求：Node 20+、pnpm 10、Rust（含各平台 Tauri 依赖）。
+使用当前稳定版 Rust 和对应平台的原生构建工具。Windows 使用 MSVC 和 Windows SDK，macOS 使用 Xcode。Linux 支持 X11 和 Wayland，构建依赖见 [发布工作流](.github/workflows/release.yml)。
 
-```bash
-pnpm install          # 安装依赖
-pnpm dev              # 前端 dev server（浏览器预览，Tauri API 不可用）
-pnpm tauri dev        # 桌面应用开发模式
-pnpm build:web        # 仅构建前端（vite MPA：index / edit / batch 三入口）
-pnpm build:app        # 打包 Windows 安装包（build:app:mac 打 macOS）
+在仓库根目录运行以下命令，最后的图片路径可省略。
+
+```sh
+cargo run --locked --manifest-path packages/gpui/Cargo.toml -- packages/gpui/icons/icon.png
+cargo test --locked --manifest-path packages/gpui/Cargo.toml
+cargo build --locked --release --manifest-path packages/gpui/Cargo.toml
 ```
 
-Rust 单元测试：
+VS Code 按 F5，Windows 选择 GPUI Debug · Windows，macOS 和 Linux 选择 GPUI Debug · macOS / Linux。调试器分别使用微软 C/C++ 扩展和 CodeLLDB。
 
-```bash
-cd packages/app/src-tauri
-cargo test --lib
-```
+## 操作
 
-## 目录结构
+| 功能 | 操作 |
+| --- | --- |
+| 打开 | 拖入图片、按 O 或传入命令行路径 |
+| 浏览 | 左右键切图，滚轮缩放，左键拖动 |
+| 视图 | 0 适应窗口，1 原始大小，+ / - 缩放，F11 全屏 |
+| 快速编辑 | R 顺时针旋转，M 镜像，Z 撤销，Y 重做 |
+| 编辑 | E 打开独立窗口，支持裁剪、调整尺寸、画笔、矩形、椭圆和箭头 |
+| 保存 | S 写回原图，Ctrl / Cmd + S 另存为 |
+| 批量转换 | B 打开独立窗口，添加或拖入多张图片，选择输出目录、格式和 JPEG 质量 |
+| 信息 | I 查看文件信息、EXIF 和 GPS |
+| 删除 | Delete 或 Backspace 移入回收站 |
+| 设置 | 逗号键打开设置，切换主题、透明背景、默认缩放、多开和删除确认 |
 
-```
-packages/
-├── app/                        # 应用主体
-│   ├── index.html / edit.html / batch.html   # 三个 MPA 入口（留在包根）
-│   └── src/
-│       ├── entries/            # 窗口入口：create-window-app.ts 工厂 + main/edit/batch 各 3 行
-│       ├── features/           # 窗口层按功能域划分
-│       │   ├── view/           # 主窗口：ViewerWindow + settings/（设置/关于）+ lib/（菜单/EXIF/地理）
-│       │   ├── edit/           # 编辑窗口
-│       │   └── convert/        # 批量转换窗口
-│       ├── composables/        # 跨窗口共享逻辑：视图变换 / 保存可用性 / 主题同步 / 原生菜单
-│       ├── lib/                # 无 UI 的领域层，按功能域归组：
-│       │   ├── formats/        #   格式事实源 formats.json + 派生判定 formats.ts
-│       │   ├── decode/         #   显示策略 decode.ts + 解码子线程 decode-worker.ts
-│       │   ├── bridge/         #   invoke 封装 bridge.ts + 另存为流程 save.ts
-│       │   └── types / settings / logger / util.ts   # 跨域通用单件
-│       └── styles/common.css   # 主题变量 + 两窗口共用的画布基础样式
-└── icon/                       # 图标源文件（scripts/sync-icons.js 分发到各平台）
+裁剪时先框选，拖动框内可移动，拖动边缘可改变大小。点击宽、高、X、Y 后输入数值，按 Enter 应用。编辑结果在保存后才会写入文件。
 
-packages/app/src-tauri/src/     # Rust 后端（按功能域归组，与前端 features/ 思路一致）
-├── lib.rs                      # 纯装配：run() / 插件注册 / invoke_handler（~110 行）
-├── system/                     # 系统集成域
-│   ├── launch.rs               #   启动文件交接、单实例/多开、受支持格式判定
-│   ├── assoc.rs                #   格式关联（Tauri 命令定义在各自模块内）
-│   └── logging.rs              #   日志插件构建（stdout + webview + 文件轮转）
-├── view/                       # 查看域（对应前端 features/view，读取部分三窗口共用）
-│   ├── info.rs                 #   同目录列表、尺寸 / 格式 / EXIF
-│   ├── decode/                 #   解码（decode_any 分发 + 特殊格式子模块）
-│   │   ├── mod.rs              #     PNG data URL / RGBA8 裸像素命令
-│   │   ├── heic.rs             #     平台原生 HEIC 解码（WIC / Image I/O）
-│   │   └── psd.rs              #     PSD 合成图解码（自实现，仅预览）
-│   └── geo.rs                  #   逆地理编码（对应前端 view/lib/geo.ts）
-├── edit/                       # 编辑落盘域（编辑窗口与批量转换共用）
-│   ├── pipeline.rs             #   编辑管线与编码落盘
-│   └── marks.rs                #   标记绘制光栅化
-└── formats_gen.rs              # 生成物（scripts/gen-formats.cjs 生成，勿手改）
-```
+支持格式见 [formats.rs](packages/gpui/src/formats.rs)。HEIC 优先使用 Windows WIC 或 macOS Image I/O，系统无法解码时使用 heifer。GIF 和动画 WebP 可播放，另存为静态格式仅导出单帧。SVG 可查看和原样复制。未编辑时选择「保留原文件字节」可直接复制，批量转换遇到重名自动加数字后缀，单项失败继续执行。
 
-## 修改支持格式清单
+## 设置与联网
 
-格式清单是「单一事实源 + 生成物」模式：
+设置保存在系统配置目录的 SViewer/settings.json。地图密钥保存在该本地文件中。默认关闭地名查询。启用后查看带 GPS 的照片信息会向所选地图服务发送坐标。点击地图链接会在默认浏览器打开对应坐标。
 
-1. 改 [packages/app/src/lib/formats/formats.json](packages/app/src/lib/formats/formats.json)；
-2. 跑 `pnpm gen:formats` —— 自动重写 Rust 的 `formats_gen.rs` 和
-   `tauri.conf.json` 的 `fileAssociations`；
-3. 前端侧的 `lib/formats/formats.ts` 全部从 formats.json 派生，无需手改；
-4. 生成物提交入库（不用构建钩子，避免拖慢每次构建）。
+Windows 的「设置 → 格式关联」可注册当前程序，然后在系统默认应用中选择图片格式。多开设置下次启动生效。
 
-## 发版
+## 发布
 
-```bash
-pnpm release     # 交互式 bump 版本：根 package.json、Cargo.toml 一起改并 git add
-```
+版本号由 [Cargo.toml](packages/gpui/Cargo.toml) 管理。推送匹配版本的 v 标签会触发三平台构建和发布。手动执行工作流仅构建并保存产物。打包入口位于 [packaging](packaging)，包括 Windows NSIS、macOS App / DMG 和 Linux deb / AppImage。
 
-打包产物由 CI 发布（见 `.github/workflows`），更新走 tauri-updater-kit。
+「关于速阅」通过 GitHub Releases 检查更新。工作流使用仓库密钥 SVIEWER_MINISIGN_KEY 签署各平台独立可执行文件，需配置与 [程序公钥](packages/gpui/src/system.rs) 配对的非交互式 Minisign 私钥。未配置时仅发布未签名产物，应用内安装会因缺少签名而停止。只读安装目录或系统包管理器安装的版本应通过原安装渠道升级。

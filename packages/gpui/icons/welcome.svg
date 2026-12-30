@@ -1,0 +1,29 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="480" height="336" viewBox="0 0 240 168">
+<defs>
+ <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#496bd4"/><stop offset=".62" stop-color="#a2c3ff"/><stop offset="1" stop-color="#ffe8cb"/></linearGradient>
+ <linearGradient id="frame" x2="0.8" y2="1"><stop stop-color="#f3f8ff"/><stop offset="1" stop-color="#a7bdf6"/></linearGradient>
+ <clipPath id="pic"><rect x="52" y="31" width="136" height="103" rx="9"/></clipPath>
+ <path id="tree" d="M0 0l-4 11h2l-5 9h4l-6 10H9l-6-10h4l-5-9h2Z"/>
+</defs>
+<g transform="rotate(-13 120 86)">
+ <rect x="40" y="25" width="150" height="119" rx="15" fill="#455481" stroke="#758bce"/>
+ <rect x="47" y="32" width="136" height="105" rx="10" fill="#344575"/>
+</g>
+<g transform="rotate(6 120 86)">
+ <rect x="45" y="24" width="150" height="118" rx="15" fill="url(#frame)"/>
+ <g clip-path="url(#pic)">
+ <path d="M52 31h136v103H52z" fill="url(#sky)"/>
+ <circle cx="149" cy="63" r="21" fill="#fff" opacity=".13"/>
+ <circle cx="149" cy="63" r="14" fill="#fff1cc"/>
+ <path fill="#718fe6" d="m50 100 34-38 29 28 12-10 14 9 34-17 17 8v60H50Z"/>
+ <path fill="#4765bd" d="M50 80q27 18 55 20t48-14l20-11 17 3v65H50Z"/>
+ <path fill="#233d88" d="M50 86q34 5 58 22t82 10v25H50Z"/>
+ <g fill="#132755"><path d="M50 129q64 1 101-20t40-13v44H50Z"/>
+ <use xlink:href="#tree" transform="translate(168 77) scale(1.25)"/><use xlink:href="#tree" transform="translate(154 93) scale(.8)"/><use xlink:href="#tree" transform="translate(182 70) scale(1.4)"/>
+ </g>
+ <path stroke="#eff7ff" stroke-width="1.6" fill="none" stroke-linecap="round" d="M85 50q4-1 6 3 1-4 6-5m4 10q3 0 5 2 1-3 4-4"/>
+ </g>
+</g>
+<path fill="#94afff" d="M201 12q1 9 9 10-8 1-9 10-1-9-9-10 8-1 9-10M26 99q1 7 7 8-6 1-7 8-1-7-7-8 6-1 7-8"/>
+<circle cx="217" cy="47" r="2.5" fill="#637dd4"/><circle cx="23" cy="63" r="2" fill="#7589cf"/>
+</svg>
